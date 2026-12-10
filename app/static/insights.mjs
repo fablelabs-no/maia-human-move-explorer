@@ -9,8 +9,13 @@ const rating = document.querySelector('#rating');
 const search = document.querySelector('#search');
 const node = (tag, text, cls) => { const n=document.createElement(tag); if(text != null)n.textContent=text; if(cls)n.className=cls; return n; };
 const time = value => { if(!value) return 'time unavailable'; const d=new Date(value); return Number.isNaN(+d) ? 'time unavailable' : d.toLocaleString(); };
-const sourceText = s => !s?.data ? 'Unavailable' : `${time(s.checkedAt)}${!s.ok?' · last attempt failed; retained data':Date.now()-Date.parse(s.checkedAt)>48*3600*1000?' · stale':''}`;
-const current = s => s?.ok && s.checkedAt && Number.isFinite(Date.parse(s.checkedAt)) && Date.now()-Date.parse(s.checkedAt)<=48*3600*1000;
+const sourceText = s => {
+  if (!s?.data) return s?.collectionOutcome === 'auth-or-console-unavailable' ? 'Google Play auth or Console unavailable; no verified snapshot' : 'Unavailable';
+  const verified = time(s.lastVerifiedAt || s.checkedAt);
+  if (s?.collectionOutcome === 'stale-last-verified' || !s?.ok) return `STALE — last verified ${verified}; Google Play auth or Console unavailable`;
+  return `${verified}${Date.now()-Date.parse(s.checkedAt)>48*3600*1000 ? ' · stale' : ' · verified'}`;
+};
+const current = s => s?.collectionOutcome !== 'stale-last-verified' && s?.collectionOutcome !== 'auth-or-console-unavailable' && s?.ok && s.checkedAt && Number.isFinite(Date.parse(s.checkedAt)) && Date.now()-Date.parse(s.checkedAt)<=48*3600*1000;
 const courseTitle = value => value === 'com.gingergm.openingdrill.portsmouth.gambit.import.r115' ? 'Portsmouth Gambit' : value;
 const metric = (label, value, source) => { const card=node('div',null,'metric'); card.append(node('span',label),node('strong',value),node('small',source)); return card; };
 try {
