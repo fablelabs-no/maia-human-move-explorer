@@ -504,7 +504,7 @@ export function studioPositionPrompts(document, packID = "draft") {
   }
   const positionPrompt = comment => {
     const prose = String(comment || '').replace(/\[%[^\]]+\]\s*/g, '').trim();
-    const marker = prose.match(/^Position:\s*(.+)$/s);
+    const marker = prose.match(/\bPosition:\s*(.+)$/s);
     return marker ? marker[1].trim() : null;
   };
   const positions = [];

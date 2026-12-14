@@ -219,7 +219,7 @@ async function openCourse(id, { discardUnsaved = false, view = null } = {}) {
     state.validation = hydrated.validation;
     state.savedSnapshot = JSON.stringify(state.document); state.undo = []; state.redo = [];
     state.previewIndex = 0; state.previewChapter = 0;
-    state.previewAttempt = null; state.previewPosition = null; state.previewSelectedSquare = null;
+    state.previewAttempt = null; state.previewPosition = null; state.previewSelectedSquare = null; state.positionFlipped = null;
     state.videoPreviewID = null; state.courseVideoPreview = false; state.publishCandidate = null;
     if (discardUnsaved) clearCrashRecovery(); else restoreCrashRecovery();
     $("course-title").textContent = state.document.metadata.title;
@@ -1437,6 +1437,9 @@ async function renderPreview(){
   const select=$("preview-chapter");
   select.innerHTML=chapters.map((item,index)=>`<option value="${index}" ${index===state.previewChapter?"selected":""}>${escapeHTML(item.title)} · ${item.positions.length}</option>`).join("");
   select.onchange=()=>{state.previewChapter=Number(select.value);restartPreviewChapter()};
+  const positionSelect=$("preview-position"), positionControl=$("preview-position-control");
+  positionControl.hidden=!state.positionView;
+  if(state.positionView){positionSelect.innerHTML=positions.map((item,index)=>`<option value="${index}" ${index===state.previewIndex?"selected":""}>${index+1}. ${escapeHTML(item.breadcrumb)}</option>`).join("");positionSelect.onchange=()=>{state.previewIndex=Number(positionSelect.value);state.positionFlipped=null;state.previewAttempt=null;renderPreview()};}
   const position=positions[state.previewIndex],token=++state.analysisToken;
   try{
     const data=await analysisAPI.position(position.path);if(token!==state.analysisToken)return;
