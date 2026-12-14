@@ -494,6 +494,32 @@ export function trainingPack(document, packID = "draft") {
   return { id: packID, positions: positions.filter(position => start.every((uci, index) => position.path[index] === uci)) };
 }
 
+/** Explicit Studio-only question view. A prompt lives on the node that
+ * produced the displayed position; its child is deliberately never exposed. */
+export function studioPositionPrompts(document, packID = "draft") {
+  if (Array.isArray(document.chapterSources)) {
+    let order = 0;
+    return { id: packID, positions: syncActiveChapter(document).chapterSources.filter(chapter => !chapter.archived).flatMap(chapter =>
+      studioPositionPrompts(chapterDocument(document, chapter), packID).positions.map(position => ({ ...position, id: `${chapter.id}:${position.id}`, chapterID: chapter.id, learningOrder: order++, source: { chapter: chapter.title } }))) };
+  }
+  const positionPrompt = comment => {
+    const prose = String(comment || '').replace(/\[%[^\]]+\]\s*/g, '').trim();
+    const marker = prose.match(/^Position:\s*(.+)$/s);
+    return marker ? marker[1].trim() : null;
+  };
+  const positions = [];
+  for (const node of document.nodes) {
+    const answer = childrenOf(document, node.id)[0];
+    const prompt = positionPrompt(node.comment);
+    if (!answer || !prompt) continue;
+    positions.push({ id: node.id, learningOrder: positions.length, ply: node.ply,
+      sideToMove: node.ply % 2 ? 'black' : 'white', path: movesToNode(document, node.id),
+      prompt,
+      breadcrumb: pathToNode(document, node.id).map(moveLabel).join(' '), source: { chapter: node.startingComment || 'Position prompt' } });
+  }
+  return { id: packID, positions };
+}
+
 export function reconcileChapterDrafts(previous, next, packID = "draft") {
   const oldPositions = trainingPack(previous, packID).positions;
   const newPositions = trainingPack(next, packID).positions;

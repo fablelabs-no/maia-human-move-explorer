@@ -17,7 +17,7 @@ import {
   documentForStorage, evaluatePreviewMove, hydrateRestoredDocument, newCourseDocument, nodeByID,
   normalizeDocument, pathToNode, promoteVariation, removeBranch, reorderVariation,
   normalizeCourseVideos, youtubeEmbedURL, commentWithHint, courseOpponentRating,
-  serializeForPGN, structuralDocument, trainingPack, updateNode, validateDocument,
+  serializeForPGN, structuralDocument, studioPositionPrompts, trainingPack, updateNode, validateDocument,
 } from "./studio-document.mjs?v=20261104-position-cache";
 import { checkWriting, groupWritingBulkFixes, writingSuggestionLabel } from "./writing-check.js";
 import { SaveQueue, SingleFlight } from "./studio-save.mjs?v=20260902-save-coordination";
@@ -34,7 +34,7 @@ const state = {
   flipped: false, selectedSquare: null, dragFrom: null, view: "dashboard",
   requestToken: 0, analysisToken: 0, validation: null, versions: [],
   chapterDrag: null, chapterAddMode: false, previewIndex: 0, previewChapter: 0,
-  previewAttempt: null, previewPosition: null, previewSelectedSquare: null,
+  previewAttempt: null, previewPosition: null, previewSelectedSquare: null, positionView: false, positionFlipped: null,
   reconciliationError: null, pendingImport: null,
   ignoredWords: [], diagnosticGeneration: 0, writingRequest: 0, coverageRequest: 0,
   editorEngineEnabled: false, editorEngineEvaluation: null,
@@ -1421,7 +1421,12 @@ function moveChapterBoundary(chapterIndex,newIndex){const pack=trainingPack(stat
 function addChapterBoundary(index){const pack=trainingPack(state.document,state.document.metadata.slug||"draft"),drafts=ensureChapters(state.document,state.document.metadata.slug||"draft");if(index<=0||index>=pack.positions.length)return;const starts=drafts.map((draft,i)=>i?pack.positions.findIndex(position=>position.id===draft.startNodeID):0);if(starts.includes(index))return;const at=starts.findIndex(start=>start>index),insert=at<0?drafts.length:at;drafts.splice(insert,0,{id:`${state.document.metadata.slug||"draft"}-chapter-${Date.now()}`,title:`Chapter ${insert+1}`,startNodeID:pack.positions[index].id});state.chapterAddMode=false;$("add-chapter").textContent="Add chapter";commit({...state.document,chapterDrafts:drafts,chapters:[]});}
 async function showChapterPosition(position){if(!position)return;const data=await analysisAPI.position(position.path);renderBoard($("chapter-board"),data);$("chapter-position").innerHTML=`<h2>${escapeHTML(position.correctMove.san)}</h2><p>${escapeHTML(position.correctMove.feedback||"No teaching note yet.")}</p><p><code>${escapeHTML(data.fen)}</code></p>`;}
 
-function previewChapters(){return chapterSlices(state.document,state.document.metadata.slug||"draft")}
+function previewChapters(){
+  if(!state.positionView)return chapterSlices(state.document,state.document.metadata.slug||"draft");
+  const pack=studioPositionPrompts(state.document,state.document.metadata.slug||"draft");
+  if(Array.isArray(state.document.chapterSources))return state.document.chapterSources.filter(chapter=>!chapter.archived).map(chapter=>({title:chapter.title,positions:pack.positions.filter(position=>position.chapterID===chapter.id)})).filter(chapter=>chapter.positions.length);
+  return [{title:"Position prompts",positions:pack.positions}];
+}
 async function renderPreview(){
   if(!state.document)return;
   const chapters=previewChapters();
@@ -1436,10 +1441,12 @@ async function renderPreview(){
   try{
     const data=await analysisAPI.position(position.path);if(token!==state.analysisToken)return;
     state.previewPosition=data;state.previewSelectedSquare=null;
+    if(state.positionView){renderPositionPrompt(position,chapter);return;}
     renderPreviewBoard();renderPreviewCard(position,chapter);
   }catch(error){showStatus(error.message,true)}
 }
-function renderPreviewBoard(){previewBoard.render(state.previewPosition,{interactive:true,flipped:state.flipped,locked:Boolean(state.previewAttempt?.correct)})}
+function renderPreviewBoard(){previewBoard.render(state.previewPosition,{interactive:!state.positionView,flipped:state.positionView?(state.positionFlipped ?? state.previewPosition?.fen?.split(" ")[1]==="b"):state.flipped,locked:Boolean(state.positionView||state.previewAttempt?.correct)})}
+function renderPositionPrompt(position,chapter){renderPreviewBoard();const side=position.sideToMove;$("preview-card").innerHTML=`<p class="eyebrow">${escapeHTML(chapter.title)} · ${state.previewIndex+1} of ${chapter.positions.length}</p><p><strong>${side[0].toUpperCase()+side.slice(1)} to move</strong> · ${state.positionFlipped===null?"Auto-oriented":"Manually flipped"}</p><h2>${escapeHTML(position.prompt)}</h2><p class="muted">Display-only author review. The answer and feedback remain hidden.</p><div class="dialog-actions"><button id="position-flip" class="secondary">Flip board</button><button id="preview-previous" class="secondary" ${state.previewIndex===0?"disabled":""}>Previous</button><button id="preview-next" class="primary" ${state.previewIndex===chapter.positions.length-1?"disabled":""}>Next position</button></div>`;$("position-flip").addEventListener("click",()=>{const auto=state.previewPosition?.fen?.split(" ")[1]==="b";state.positionFlipped=!(state.positionFlipped ?? auto);renderPositionPrompt(position,chapter)});$("preview-previous").addEventListener("click",()=>{state.previewIndex-=1;state.positionFlipped=null;renderPreview()});$("preview-next").addEventListener("click",()=>{state.previewIndex+=1;state.positionFlipped=null;renderPreview()});}
 function previewSquare(square,map){
   if(!state.previewPosition||state.previewAttempt?.correct)return;
   const candidates=state.previewSelectedSquare?state.previewPosition.legal_moves.filter(move=>move.from===state.previewSelectedSquare&&move.to===square):[];
@@ -1459,7 +1466,7 @@ function renderPreviewCard(position,chapter){
   $("preview-previous").addEventListener("click",()=>{state.previewIndex-=1;state.previewAttempt=null;renderPreview()});
   $("preview-next").addEventListener("click",()=>{state.previewIndex+=1;state.previewAttempt=null;renderPreview()});
 }
-function restartPreviewChapter(){state.previewIndex=0;state.previewAttempt=null;state.previewSelectedSquare=null;renderPreview()}
+function restartPreviewChapter(){state.previewIndex=0;state.previewAttempt=null;state.previewSelectedSquare=null;state.positionFlipped=null;renderPreview()}
 
 function combinedValidation(remote=null){const local=validateDocument(state.document);if(state.reconciliationError)local.blockers.push({area:"Chapters",message:state.reconciliationError});if(!remote)return local;const source=remote.validation||remote;return{blockers:uniqueChecks([...local.blockers,...(source.blockers||source.errors||[])]),warnings:uniqueChecks([...local.warnings,...(source.warnings||[])])};}
 function normalizeCheck(item){if(typeof item==="string")return{area:"Validation",message:item};const area=item.area||item.path||(item.code==="chapter_size"?"Chapters":"Validation");return{area,message:item.message||item.detail||"Course issue",...(item.nodeID?{nodeID:String(item.nodeID)}:{}),...(item.chapterID?{chapterID:String(item.chapterID)}:{})}}
@@ -1694,7 +1701,7 @@ $("toggle-editor-engine").addEventListener("click",toggleEditorEngine);
 $("export-pgn").addEventListener("click",async()=>{try{const pgn=await exportSource(),blob=new Blob([`${pgn}\n`],{type:"application/x-chess-pgn"}),link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download=`${state.document.activeChapterID||state.document.metadata.slug||"course"}.pgn`;link.click();URL.revokeObjectURL(link.href)}catch(error){showStatus(error.message,true)}});
 $("run-gap-check").addEventListener("click",runGapCheck);$("run-spellcheck").addEventListener("click",runSpellcheck);$("refresh-quality").addEventListener("click",runQuality);
 $("add-chapter").addEventListener("click",()=>{if(Array.isArray(state.document.chapterSources))return createIndependentChapter();state.chapterAddMode=!state.chapterAddMode;$("add-chapter").textContent=state.chapterAddMode?"Cancel adding":"Add chapter";renderChapters()});
-$("restart-preview").addEventListener("click",restartPreviewChapter);$("close-publish").addEventListener("click",closePublishDialog);$("cancel-publish").addEventListener("click",closePublishDialog);$("confirm-publish").addEventListener("click",confirmPublish);
+$("restart-preview").addEventListener("click",restartPreviewChapter);$("position-view").addEventListener("click",()=>{state.positionView=!state.positionView;state.previewIndex=0;state.previewAttempt=null;state.positionFlipped=null;$("position-view").setAttribute("aria-pressed",String(state.positionView));$("position-view").textContent=state.positionView?"Learner preview":"Position prompts";renderPreview()});$("close-publish").addEventListener("click",closePublishDialog);$("cancel-publish").addEventListener("click",closePublishDialog);$("confirm-publish").addEventListener("click",confirmPublish);
 $("publish-dialog").addEventListener("cancel",event=>{if(publishPending)event.preventDefault();else state.publishCandidate=null;});
 $("publish-history").addEventListener("click",showPublicationHistory);
 

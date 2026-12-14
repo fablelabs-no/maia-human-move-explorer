@@ -5,7 +5,7 @@ import {
   addMove, chapterSlices, childrenOf, importParsedPGN, movesToNode, normalizeDocument,
   commentWithHint,
   documentForStorage, evaluatePreviewMove, hydrateRestoredDocument, newCourseDocument, nodeByID, normalizeCourseVideos, pgnHasMoves, promoteVariation, removeBranch,
-  normalizeHint, reorderVariation, serializeForPGN, splitHintDirective, trainingPack, updateNode, validateDocument,
+  normalizeHint, reorderVariation, serializeForPGN, splitHintDirective, studioPositionPrompts, trainingPack, updateNode, validateDocument,
   youtubeEmbedURL,
 } from "../app/static/studio-document.mjs";
 
@@ -339,4 +339,16 @@ test("unfinished local course video can be recovered but not saved", () => {
   assert.deepEqual(restored.metadata.courseVideo, recovery.metadata.courseVideo);
   assert.throws(() => normalizeDocument(restored), /Course video/);
   assert.ok(validateDocument(restored).blockers.some(item => item.area === "Course video"));
+});
+
+test("studio position prompts use the parent question and never disclose its child answer", () => {
+ const document=normalizeDocument({metadata:{title:"Prompts",slug:"prompts",side:"white"},nodes:[
+  {id:"a",parentId:null,uci:"e2e4",san:"e4",ply:1,comment:"Position: Question?"},
+  {id:"b",parentId:"a",uci:"e7e5",san:"e5",ply:2,comment:"Answer feedback."},
+  {id:"c",parentId:"b",uci:"g1f3",san:"Nf3",ply:3,comment:"Position: Would you play Bxh7+ here? Calculate the reply."},
+  {id:"d",parentId:"c",uci:"b8c6",san:"Nc6",ply:4,comment:"Answer."},
+ ]});
+ const prompts=studioPositionPrompts(document).positions;
+ assert.deepEqual(prompts.map(item=>[item.path,item.prompt,item.sideToMove]),[[["e2e4"],"Question?","black"],[['e2e4','e7e5','g1f3'],"Would you play Bxh7+ here? Calculate the reply.","black"]]);
+ assert.ok(!JSON.stringify(prompts).includes("Nc6"));
 });
