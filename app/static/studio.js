@@ -219,7 +219,7 @@ async function openCourse(id, { discardUnsaved = false, view = null } = {}) {
     state.validation = hydrated.validation;
     state.savedSnapshot = JSON.stringify(state.document); state.undo = []; state.redo = [];
     state.previewIndex = 0; state.previewChapter = 0;
-    state.previewAttempt = null; state.previewPosition = null; state.previewSelectedSquare = null; state.positionFlipped = null;
+    state.previewAttempt = null; state.previewPosition = null; state.previewSelectedSquare = null; state.positionView = false; state.positionFlipped = null; $("position-view").setAttribute("aria-pressed", "false"); $("position-view").textContent = "Position prompts"; $("preview-position-control").hidden = true;
     state.videoPreviewID = null; state.courseVideoPreview = false; state.publishCandidate = null;
     if (discardUnsaved) clearCrashRecovery(); else restoreCrashRecovery();
     $("course-title").textContent = state.document.metadata.title;
