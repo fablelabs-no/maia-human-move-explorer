@@ -2,7 +2,8 @@
 set -euo pipefail
 
 APP=/opt/maia-human-move-explorer
-REPO=${MAIA_REPO_URL:-https://github.com/yaybjorn/maia-human-move-explorer.git}
+# Deploy only the company-owned Maia repository; do not permit personal remotes.
+REPO='https://github.com/fablelabs-no/maia-human-move-explorer.git'
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 RELEASE="$APP/releases/$STAMP"
 PREVIOUS=$(readlink -f "$APP/current" 2>/dev/null || true)
