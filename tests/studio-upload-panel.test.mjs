@@ -82,7 +82,7 @@ test("Studio revisions the recovery-control module so a reload cannot retain its
   const source = fs.readFileSync(new URL("../app/static/studio.js", import.meta.url), "utf8");
   assert.match(source, /studio-upload-panel\.mjs\?v=20261217-upload-ux/);
   const document = fs.readFileSync(new URL("../app/static/studio.html", import.meta.url), "utf8");
-  assert.match(document, /studio\.js\?v=20261104-position-cache/);
+  assert.match(document, /studio\.js\?v=20261217-upload-ux/);
 });
 test("cancelling the chooser leaves the next file selection usable", async () => {
   const { root, nodes } = dom(); let runs = 0;
@@ -169,5 +169,20 @@ test("an active earlier chapter operation blocks a new revision until status is 
     const panel = createUploadPanel({ root, api: {}, getContext: () => ({ ...paid, revision: 208, chapterID: "chapter-a" }), enabled: true, storage: { getItem: () => JSON.stringify(record) } });
     panel.refresh(); await Promise.resolve(); await Promise.resolve();
     assert.equal(nodes.video.disabled, true); assert.match(nodes.status.textContent, /still active/);
+  } finally { StagedUpload.prototype.inspect = original; }
+});
+
+test("a delayed earlier-upload check cannot leave the newly selected chapter busy", async () => {
+  const { root, nodes } = dom(); let context = { ...paid, revision: 208, chapterID: "chapter-a" };
+  const record = { schema: 1, actorID: paid.actorID, courseID: paid.courseID, chapterID: "chapter-a", draftRevision: 207, uploadID: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", title: "Lesson", state: "paused", files: { video: { byteLength: 1 }, thumbnail: { byteLength: 1 } } };
+  const original = StagedUpload.prototype.inspect; let resolveInspect;
+  StagedUpload.prototype.inspect = () => new Promise(resolve => { resolveInspect = resolve; });
+  try {
+    const panel = createUploadPanel({ root, api: {}, getContext: () => context, enabled: true, storage: { getItem: () => context.chapterID === "chapter-a" ? JSON.stringify(record) : null } });
+    panel.refresh();
+    context = { ...context, chapterID: "chapter-b" }; panel.refresh();
+    assert.equal(nodes.video.disabled, false);
+    resolveInspect({ ...record, state: "blocked" }); await Promise.resolve(); await Promise.resolve();
+    assert.equal(nodes.video.disabled, false); assert.match(nodes.status.textContent, /Choose an MP4/);
   } finally { StagedUpload.prototype.inspect = original; }
 });

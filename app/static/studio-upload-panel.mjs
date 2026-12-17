@@ -61,7 +61,8 @@ export function createUploadPanel({ api, getContext, root, enabled = PRIVATE_UPL
       // A chapter/revision change must not retain an attachable upload identity.
       // The saved pointer remains in storage for safe read-only reconciliation.
       staged = null; savedRecord = null; checkedEarlier = false;
-      uploader?.pause(); uploader = null; contextKey = key;
+      // An old read-only check can settle later, but must never lock the next chapter.
+      busy = false; uploader?.pause(); uploader = null; contextKey = key;
       find("video").value = ""; find("thumbnail").value = ""; find("title").value = "";
       find("progress").hidden = true; find("progress").value = 0; find("progress").max = 1;
       find("check").hidden = true; find("recover").hidden = true;

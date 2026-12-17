@@ -234,7 +234,7 @@ def test_course_studio_page_and_mobile_safe_board_grid():
     assert page.status_code == 200
     assert "GingerGM Course Studio" in page.text
     assert page.headers["cache-control"] == "no-store"
-    assert '/static/studio.js?v=20261104-position-cache' in page.text
+    assert '/static/studio.js?v=20261217-upload-ux' in page.text
     assert '/static/studio.css?v=20261030-hint-studio' in page.text
     assert "This course was saved in another tab or browser" in page.text
     assert "server draft" not in page.text.lower()
