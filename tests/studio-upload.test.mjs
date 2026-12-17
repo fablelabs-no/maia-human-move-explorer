@@ -321,3 +321,11 @@ test("terminal recovery refuses a genuine active operation and retains the point
   try { await assert.rejects(upload.archiveTerminalPointer(), /not terminal/); assert.ok(s.storage.getItem(upload.baseKey)); }
   finally { Object.defineProperty(globalThis, "navigator", { configurable: true, value: prior }); }
 });
+
+test("inspection labels a prepared earlier operation active rather than offering a revision restart", async () => {
+  const s = setup({ lostExecute: true }), old = s.make({ chapterID: "first" });
+  await assert.rejects(old.runLocked(s.inputs), /lost execute/);
+  s.remote.operation = { token: { uploadID, fence: s.remote.revision }, intent: { kind: "video", action: "create_multipart" } };
+  const record = await old.inspectLocked();
+  assert.equal(record.state, "active");
+});

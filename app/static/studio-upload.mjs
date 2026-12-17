@@ -75,7 +75,7 @@ export class StagedUpload {
     record.progress = this.progress(remote);
     // Read-only completion evidence survives expiry of permission to write.
     // run() still denies blocked recovery before preparing/executing any effect.
-    record.state = KINDS.every(k => remote.files[k].stored) ? "staged" : remote.blocked ? "blocked" : "paused";
+    record.state = KINDS.every(k => remote.files[k].stored) ? "staged" : remote.blocked ? "blocked" : remote.operation ? "active" : "paused";
     this.save(record); return record;
   }
   progress(remote) { return Object.fromEntries(KINDS.map(kind => [kind, { offset: remote.files[kind].offset, byteLength: remote.files[kind].byteLength, stored: remote.files[kind].stored }])); }

@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createUploadPanel } from "../app/static/studio-upload-panel.mjs";
-import { StagedUpload } from "../app/static/studio-upload.mjs?v=20261217-terminal-recovery";
+import { StagedUpload } from "../app/static/studio-upload.mjs?v=20261217-upload-ux";
 import fs from "node:fs";
 function dom() {
-  const nodes = Object.fromEntries(["title", "video", "thumbnail", "start", "check", "recover", "pause", "status", "progress"].map(id => [id, { value: "", disabled: false, listeners: {}, addEventListener(event, fn) { this.listeners[event] = fn; } }]));
+  const nodes = Object.fromEntries(["title", "video", "thumbnail", "start", "check", "recover", "pause", "status", "progress"].map(id => [id, { value: "", disabled: false, listeners: {}, addEventListener(event, fn) { this.listeners[event] = fn; }, setAttribute(name, value) { this[name] = value; } }]));
   return { nodes, root: { hidden: true, querySelector: s => nodes[s.match(/"(\w+)"/)[1]] } };
 }
 const paid = { actorID: "author", courseID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", revision: 207, metadata: { slug: "cowboy-kilkenny", priceTier: "usd-4.99" }, dirty: false };
@@ -80,7 +80,7 @@ test("blocked saved upload exposes only the read-only progress check", () => {
 });
 test("Studio revisions the recovery-control module so a reload cannot retain its pre-control cache entry", () => {
   const source = fs.readFileSync(new URL("../app/static/studio.js", import.meta.url), "utf8");
-  assert.match(source, /studio-upload-panel\.mjs\?v=20261217-terminal-recovery/);
+  assert.match(source, /studio-upload-panel\.mjs\?v=20261217-upload-ux/);
   const document = fs.readFileSync(new URL("../app/static/studio.html", import.meta.url), "utf8");
   assert.match(document, /studio\.js\?v=20261104-position-cache/);
 });
@@ -132,4 +132,42 @@ test("refresh after a chapter video becomes ready hides the upload panel and blo
 test("failed upload leaves file chooser ready to select the same file again", async () => {
   const {root,nodes}=dom();const original=StagedUpload.prototype.run;StagedUpload.prototype.run=async()=>{throw Error('Another Studio tab is using this chapter');};
   try {const panel=createUploadPanel({root,api:{},getContext:()=>({...paid,chapterID:'chapter-a'}),enabled:true,storage:{getItem:()=>null}});panel.refresh();nodes.video.value='fixture.mp4';nodes.video.files=[new Blob(['video'],{type:'video/mp4'})];await nodes.video.listeners.change();assert.equal(nodes.video.value,'');assert.match(nodes.status.textContent,/Another Studio tab/);assert.equal(nodes.video.disabled,false);}finally{StagedUpload.prototype.run=original;}
+});
+
+test("a changed chapter revision automatically checks a blocked earlier upload without retrying it", async () => {
+  const { root, nodes } = dom();
+  const record = { schema: 1, actorID: paid.actorID, courseID: paid.courseID, chapterID: "chapter-a", draftRevision: 207, uploadID: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", title: "Lesson", state: "paused", files: { video: { byteLength: 8 }, thumbnail: { byteLength: 2 } } };
+  const original = StagedUpload.prototype.inspect; let checks = 0;
+  StagedUpload.prototype.inspect = async () => { checks++; return { ...record, state: "blocked", progress: { video: { byteLength: 8, offset: 4 }, thumbnail: { byteLength: 2, offset: 0 } } }; };
+  try {
+    const panel = createUploadPanel({ root, api: {}, getContext: () => ({ ...paid, revision: 208, chapterID: "chapter-a" }), enabled: true, storage: { getItem: () => JSON.stringify(record) } });
+    panel.refresh(); await Promise.resolve(); await Promise.resolve();
+    assert.equal(checks, 1); assert.equal(nodes.recover.hidden, false); assert.equal(nodes.recover.textContent, "Check whether a new upload is safe");
+    assert.equal(nodes.progress.hidden, false); assert.equal(nodes.progress.value, 4); assert.match(nodes.status.textContent, /not retried/);
+  } finally { StagedUpload.prototype.inspect = original; }
+});
+
+test("a changed chapter revision checks normal earlier progress then offers one new-revision action", async () => {
+  const { root, nodes } = dom();
+  const record = { schema: 1, actorID: paid.actorID, courseID: paid.courseID, chapterID: "chapter-a", draftRevision: 207, uploadID: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", title: "Lesson", state: "paused", files: { video: { byteLength: 1 }, thumbnail: { byteLength: 1 } } };
+  const original = StagedUpload.prototype.inspect;
+  StagedUpload.prototype.inspect = async () => ({ ...record, progress: { video: { byteLength: 1, offset: 1 }, thumbnail: { byteLength: 1, offset: 0 } } });
+  try {
+    const panel = createUploadPanel({ root, api: {}, getContext: () => ({ ...paid, revision: 208, chapterID: "chapter-a" }), enabled: true, storage: { getItem: () => JSON.stringify(record) } });
+    panel.refresh(); await Promise.resolve(); await Promise.resolve();
+    assert.equal(nodes.check.textContent, "Check earlier upload"); assert.equal(nodes.video.disabled, false);
+    assert.match(nodes.status.textContent, /Choose a video to start this chapter’s new revision/);
+  } finally { StagedUpload.prototype.inspect = original; }
+});
+
+test("an active earlier chapter operation blocks a new revision until status is resolved", async () => {
+  const { root, nodes } = dom();
+  const record = { schema: 1, actorID: paid.actorID, courseID: paid.courseID, chapterID: "chapter-a", draftRevision: 207, uploadID: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", title: "Lesson", state: "paused", files: { video: { byteLength: 1 }, thumbnail: { byteLength: 1 } } };
+  const original = StagedUpload.prototype.inspect;
+  StagedUpload.prototype.inspect = async () => ({ ...record, state: "active" });
+  try {
+    const panel = createUploadPanel({ root, api: {}, getContext: () => ({ ...paid, revision: 208, chapterID: "chapter-a" }), enabled: true, storage: { getItem: () => JSON.stringify(record) } });
+    panel.refresh(); await Promise.resolve(); await Promise.resolve();
+    assert.equal(nodes.video.disabled, true); assert.match(nodes.status.textContent, /still active/);
+  } finally { StagedUpload.prototype.inspect = original; }
 });
