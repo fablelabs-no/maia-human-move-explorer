@@ -1741,7 +1741,16 @@ function selectIndependentChapter(id, view = 'editor') {
   closeEditorChoice();
   flushActiveEditor();
   invalidateDiagnostics();
-  setEffectivePosition(activateChapter(state.document, id), null);
+  const next = activateChapter(state.document, id);
+  // A one-position mixed round is authored as a complete PGN, so preserve its
+  // history but open its marked question directly in the editor. Lessons with
+  // several marked questions continue to open from their normal start.
+  const prompts = view === 'editor'
+    ? studioPositionPrompts({ ...next, chapterSources: undefined }).positions
+    : [];
+  const question = prompts.length === 1 ? prompts[0] : null;
+  setEffectivePosition(next, question?.id ?? null);
+  if (view === 'editor') state.flipped = question?.sideToMove === 'black';
   state.previewAttempt = null; state.analysisToken += 1;
   stopEditorMaia(); editorEngine.cancel();
   renderAll(); refreshPosition(); switchView(view);
