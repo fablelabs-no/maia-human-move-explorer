@@ -126,6 +126,33 @@ export class StagedUpload {
       } catch (error) { this.key = this.storage.getItem(this.revisionKey) ? this.revisionKey : originalKey; throw error; }
     });
   }
+  // A blocked record has no executable server operation. Archive its local
+  // pointer only after a fresh, read-only status confirms that terminal fact;
+  // never use this to discard a prepared/active PUT or server evidence.
+  async archiveTerminalPointer() {
+    requireValue(this.chapterID, "Terminal recovery is available for chapter videos only.");
+    return this.withChapterLock(async () => {
+      const record = this.load();
+      requireValue(record?.uploadID, "No confirmed upload reservation is available for recovery.");
+      const remote = await this.request(`${this.path}/${encodeURIComponent(record.uploadID)}/operations`);
+      this.validateRemote(record, remote);
+      requireValue(remote.blocked === true && remote.operation == null,
+        "The earlier upload is not terminal. Check progress again; no pointer was cleared.");
+      // `blocked` alone can represent an issued PUT that has been quarantined.
+      // A second, independent read must prove the reservation itself was
+      // durably released before a browser pointer can be retired.
+      const status = await this.request(`${this.path}/${encodeURIComponent(record.uploadID)}`);
+      requireValue(status?.uploadID === record.uploadID && status.state === "released",
+        "The earlier upload is retained for recovery. No pointer was cleared.");
+      const backupKey = `${this.baseKey}:terminal:${record.draftRevision}:${record.uploadID}`;
+      const backup = { ...record, state: "terminal", terminalCheckedAt: new Date().toISOString() };
+      this.storage.setItem(backupKey, JSON.stringify(backup));
+      this.storage.removeItem(this.key);
+      this.key = this.baseKey;
+      this.onProgress({ ...backup, state: "terminal" });
+      return { uploadID: record.uploadID, backupKey };
+    });
+  }
   async run(inputs) {
     if (!this.chapterID) return this.runLocked(inputs);
     this.paused = false;

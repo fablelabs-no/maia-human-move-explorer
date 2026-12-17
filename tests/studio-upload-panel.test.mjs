@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createUploadPanel } from "../app/static/studio-upload-panel.mjs";
-import { StagedUpload } from "../app/static/studio-upload.mjs?v=20261030-lock-contention";
+import { StagedUpload } from "../app/static/studio-upload.mjs?v=20261217-terminal-recovery";
 import fs from "node:fs";
 function dom() {
-  const nodes = Object.fromEntries(["title", "video", "thumbnail", "start", "check", "pause", "status", "progress"].map(id => [id, { value: "", disabled: false, listeners: {}, addEventListener(event, fn) { this.listeners[event] = fn; } }]));
+  const nodes = Object.fromEntries(["title", "video", "thumbnail", "start", "check", "recover", "pause", "status", "progress"].map(id => [id, { value: "", disabled: false, listeners: {}, addEventListener(event, fn) { this.listeners[event] = fn; } }]));
   return { nodes, root: { hidden: true, querySelector: s => nodes[s.match(/"(\w+)"/)[1]] } };
 }
 const paid = { actorID: "author", courseID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", revision: 207, metadata: { slug: "cowboy-kilkenny", priceTier: "usd-4.99" }, dirty: false };
@@ -80,7 +80,7 @@ test("blocked saved upload exposes only the read-only progress check", () => {
 });
 test("Studio revisions the recovery-control module so a reload cannot retain its pre-control cache entry", () => {
   const source = fs.readFileSync(new URL("../app/static/studio.js", import.meta.url), "utf8");
-  assert.match(source, /studio-upload-panel\.mjs\?v=20261030-lock-contention/);
+  assert.match(source, /studio-upload-panel\.mjs\?v=20261217-terminal-recovery/);
   const document = fs.readFileSync(new URL("../app/static/studio.html", import.meta.url), "utf8");
   assert.match(document, /studio\.js\?v=20261104-position-cache/);
 });

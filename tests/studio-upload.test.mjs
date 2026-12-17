@@ -283,3 +283,41 @@ test("pause during fingerprinting prevents any reservation", async () => {
   await assert.rejects(u.run(s.inputs), /paused before any new operation/);
   assert.equal(s.requests.length,0);assert.equal(s.stored.size,0);
 });
+test("terminal recovery archives only this chapter pointer after read-only terminal confirmation", async () => {
+  const s = setup(), prior = globalThis.navigator;
+  // Real chapter IDs are author labels, not necessarily UUIDs; a stale 3.1
+  // pointer must remain recoverable at a newer draft revision.
+  const first = s.make({ chapterID: "editorial-g1", revision: 208 });
+  first.save({ schema: 1, actorID: "author", courseID, chapterID: "editorial-g1", draftRevision: 207, title: s.inputs.title, uploadID, files: s.remote.files, state: "blocked" });
+  s.remote.blocked = true; s.remote.operation = null;
+  const originalRequest = s.api.request;
+  s.api.request = async (path, options) => path.endsWith(`/uploads/${uploadID}`) && !path.endsWith('/operations')
+    ? { uploadID, state: "released" } : originalRequest(path, options);
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { locks: { request: async (_key, _opts, fn) => fn({}) } } });
+  try {
+    const result = await first.archiveTerminalPointer();
+    assert.equal(s.storage.getItem(first.baseKey), null);
+    assert.match(s.storage.getItem(result.backupKey), /"state":"terminal"/);
+    const next = s.make({ chapterID: "second", revision: 208 }); let ran = false;
+    next.runLocked = async () => { ran = true; return { state: "paused" }; };
+    assert.deepEqual(await next.run(s.inputs), { state: "paused" });
+    assert.equal(ran, true);
+  } finally { s.api.request = originalRequest; Object.defineProperty(globalThis, "navigator", { configurable: true, value: prior }); }
+});
+
+test("terminal recovery retains a stalled nonterminal pointer when server release is absent", async () => {
+  const s = setup(), prior = globalThis.navigator, upload = s.make({ chapterID: "editorial-g1" });
+  upload.save({ schema: 1, actorID: "author", courseID, chapterID: "editorial-g1", draftRevision: 207, title: s.inputs.title, uploadID, files: s.remote.files, state: "blocked" });
+  s.remote.blocked = true; s.remote.operation = null;
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { locks: { request: async (_key, _opts, fn) => fn({}) } } });
+  try { await assert.rejects(upload.archiveTerminalPointer(), /retained for recovery/); assert.ok(s.storage.getItem(upload.baseKey)); }
+  finally { Object.defineProperty(globalThis, "navigator", { configurable: true, value: prior }); }
+});
+test("terminal recovery refuses a genuine active operation and retains the pointer", async () => {
+  const s = setup(), prior = globalThis.navigator, upload = s.make({ chapterID: "first" });
+  upload.save({ schema: 1, actorID: "author", courseID, chapterID: "first", draftRevision: 207, title: s.inputs.title, uploadID, files: s.remote.files, state: "blocked" });
+  s.remote.blocked = false; s.remote.operation = { token: { uploadID, fence: 0 }, intent: { kind: "video", action: "create_multipart" } };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { locks: { request: async (_key, _opts, fn) => fn({}) } } });
+  try { await assert.rejects(upload.archiveTerminalPointer(), /not terminal/); assert.ok(s.storage.getItem(upload.baseKey)); }
+  finally { Object.defineProperty(globalThis, "navigator", { configurable: true, value: prior }); }
+});

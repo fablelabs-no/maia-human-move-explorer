@@ -1,4 +1,4 @@
-import { StagedUpload, PRIVATE_UPLOADS_ENABLED, paidUploadCourse, FREE_UPLOAD_EXPLANATION } from "./studio-upload.mjs?v=20261030-lock-contention";
+import { StagedUpload, PRIVATE_UPLOADS_ENABLED, paidUploadCourse, FREE_UPLOAD_EXPLANATION } from "./studio-upload.mjs?v=20261217-terminal-recovery";
 
 export function createUploadPanel({ api, getContext, root, enabled = PRIVATE_UPLOADS_ENABLED, storage, onStaged = () => {} }) {
   let uploader = null, contextKey = null, staged = null, busy = false;
@@ -15,6 +15,7 @@ export function createUploadPanel({ api, getContext, root, enabled = PRIVATE_UPL
     // Reconciliation is deliberately read-only. Show it only while there is
     // saved unfinished work; it cannot create or repeat an upload operation.
     find("check").hidden = !["reservation_unconfirmed", "paused", "blocked", "uploading"].includes(record.state);
+    find("recover").hidden = record.state !== "blocked";
     if (record.progress) {
       find("progress").max = record.progress.video.byteLength + record.progress.thumbnail.byteLength;
       find("progress").value = record.progress.video.offset + record.progress.thumbnail.offset;
@@ -34,6 +35,7 @@ export function createUploadPanel({ api, getContext, root, enabled = PRIVATE_UPL
     for (const id of ["title", "video", "thumbnail", "start"]) find(id).disabled = !paid || busy || Boolean(context?.dirty);
     find("check").disabled = busy || !uploader;
     find("pause").disabled = !busy;
+    find("recover").disabled = busy || !uploader || find("recover").hidden;
     if (!paid) message(FREE_UPLOAD_EXPLANATION);
     else if (context.dirty && !busy) message("Save the chapter before uploading a video.");
   }
@@ -51,8 +53,8 @@ export function createUploadPanel({ api, getContext, root, enabled = PRIVATE_UPL
           uploader = new StagedUpload({ api, storage: storage ?? globalThis.localStorage, ...context, onPreparing: (done, total) => { if (uploader && contextKey === `${context.actorID}:${context.courseID}:${context.revision}:${context.chapterID || ""}`) message(`Preparing video… ${Math.floor(done * 100 / total)}%`); }, onProgress: record => { if (`${record.actorID}:${record.courseID}:${record.draftRevision}:${record.chapterID || ""}` === contextKey) renderProgress(record); } });
           const record = uploader.load();
           if (record) { staged = stage(record, context); find("title").value = record.title; renderProgress(record); }
-          else { find("check").hidden = true; message("Choose an MP4 video to upload."); }
-        } catch { message("Upload progress storage is unavailable. No upload was started."); }
+          else { find("check").hidden = true; find("recover").hidden = true; message("Choose an MP4 video to upload."); }
+        } catch { find("recover").hidden = true; message("Upload progress storage is unavailable. No upload was started."); }
       }
     }
     controls(context);
@@ -83,6 +85,17 @@ export function createUploadPanel({ api, getContext, root, enabled = PRIVATE_UPL
     finally { busy = false; controls(getContext()); }
   });
   find("pause").addEventListener("click", () => { uploader?.pause(); message("Pausing after the current operation is reconciled. Acknowledged progress will be kept."); });
+  find("recover").addEventListener("click", async () => {
+    if (!uploader || busy) return;
+    busy = true; controls(getContext());
+    try {
+      await uploader.archiveTerminalPointer();
+      staged = null; uploader = null; contextKey = null;
+      message("The released upload record was kept as a local backup. You can choose a new video for this chapter.");
+      refresh();
+    } catch (error) { message(error.message); }
+    finally { busy = false; controls(getContext()); }
+  });
   function startNew() {
     if (busy || !uploader) throw new Error("Wait for the current upload or validation to finish.");
     const record = uploader.load();
