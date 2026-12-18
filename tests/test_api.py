@@ -302,20 +302,22 @@ def test_review_proxy_allows_only_named_operations():
     assert not studio_path_allowed(f"courses/{course}/price-check", "GET")
 
 
-def test_course_studio_dedicated_host_and_legacy_redirect_config():
+def test_course_studio_canonical_host_and_retired_ingress_config():
     dedicated = (ROOT / "deploy" / "nginx.ggm.conf").read_text()
     legacy = (ROOT / "deploy" / "nginx.conf").read_text()
 
-    assert "server_name ggm.fablelabs.no;" in dedicated
+    assert dedicated.count("server_name author.gingergm.com;") == 2
+    assert dedicated.count("server_name ggm.fablelabs.no;") == 2
     assert "proxy_pass http://127.0.0.1:8310/studio;" in dedicated
     assert "location ^~ /studio/api/" in dedicated
     assert "location ^~ /.well-known/acme-challenge/" in dedicated
+    assert dedicated.count("return 410;") == 2
+    retired = dedicated.rsplit("server_name ggm.fablelabs.no;", 1)[1]
+    assert "proxy_pass" not in retired
     assert "frame-src https://www.youtube-nocookie.com" in dedicated
-    assert "return 308 https://ggm.fablelabs.no/;" in dedicated
     assert "location ^~ /.well-known/acme-challenge/" in legacy
     assert "location = /studio" in legacy
-    assert "return 308 https://ggm.fablelabs.no/;" in legacy
-
+    assert "return 308 https://author.gingergm.com/;" in legacy
 
 def test_course_hydration_streams_pgn_without_shared_temporary_body_storage():
     dedicated = (ROOT / "deploy" / "nginx.ggm.conf").read_text()
@@ -565,3 +567,16 @@ def test_portsmouth_line_reaches_stockfish_finish(monkeypatch):
             break
     else:
         raise AssertionError("Portsmouth line did not terminate")
+
+
+def test_canonical_default_origin_is_allowed_and_retired_origin_is_rejected(monkeypatch):
+    # The upstream is replaced, so this verifies only the local origin gate and
+    # cannot create a real Studio mutation.
+    calls = []
+    monkeypatch.setattr("app.main.STUDIO_PROXY_SECRET", "test-secret")
+    monkeypatch.setattr("app.main.studio_upstream_request", lambda request: (calls.append(request) or (b"{}", 200, {})))
+    canonical = client.post("/studio/api/login", headers={"Origin": "https://author.gingergm.com"})
+    retired = client.post("/studio/api/login", headers={"Origin": "https://ggm.fablelabs.no"})
+    assert canonical.status_code == 200
+    assert retired.status_code == 403
+    assert len(calls) == 1 and calls[0].headers["Origin"] == "https://author.gingergm.com"

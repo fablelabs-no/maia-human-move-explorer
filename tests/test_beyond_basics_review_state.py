@@ -24,7 +24,7 @@ def test_review_durable_conflict_ready_and_access(tmp_path, monkeypatch):
     page = manifest['page_ids'][0]
     source = manifest['source_sha256']
     data = {'source': source, 'page_id': page, 'generation': 0, 'operation': 'save', 'body': 'Edited content', 'notes': 'Review note', 'decision': 'Approve'}
-    headers = {'Origin': 'https://ggm.fablelabs.no'}
+    headers = {'Origin': 'https://author.gingergm.com'}
     assert client.get(base).status_code == 401
     session.update(authenticated=True, user={'id': 'other', 'roles': ['superadmin']})
     assert client.put(base, json=data, headers=headers).status_code == 403
@@ -67,7 +67,7 @@ def test_save_action_and_retry_are_atomic(tmp_path, monkeypatch):
     client = TestClient(app)
     manifest = json.loads((Path(__file__).parents[1] / 'app/beyond_basics_course_review_manifest.json').read_text())
     base = '/studio/api/beyond-basics/course-review-v2/review-state'
-    headers = {'Origin': 'https://ggm.fablelabs.no'}
+    headers = {'Origin': 'https://author.gingergm.com'}
     data = {'source': manifest['source_sha256'], 'page_id': manifest['page_ids'][0], 'generation': 0,
             'operation': 'save', 'body': 'Lesson', 'notes': 'Correct grammar', 'decision': '',
             'request_id': '12345678-1234-1234-1234-123456789abc'}
@@ -97,7 +97,7 @@ def test_effective_names_do_not_rewrite_history_or_drop_action(tmp_path, monkeyp
     payload = {'source': manifest['source_sha256'], 'page_id': manifest['page_ids'][0],
                'generation': 0, 'operation': 'save', 'body': "Russell, Manning, Kay, Kayak, Max, Hal, Magnus",
                'notes': 'Keep Russell note', 'decision': '', 'request_id': '12345678-1234-1234-1234-123456789abc'}
-    headers = {'Origin': 'https://ggm.fablelabs.no'}
+    headers = {'Origin': 'https://author.gingergm.com'}
     assert client.put(base, json=payload, headers=headers).status_code == 200
     page = client.get(base).json()['pages'][payload['page_id']]
     assert page['body'] == 'Steve, Mark, Beth, Kayak, Max, Hal, Magnus'
@@ -131,7 +131,7 @@ def test_natural_composite_save_runs_worker_and_returns_private_result(tmp_path,
     data = {'source':source,'page_id':page,'generation':0,'operation':'save','body':'Lesson text',
             'notes':'Could you make the board a bit smaller and show Steve looking happy?', 'decision':'',
             'request_id':'12345678-1234-1234-1234-123456789abc'}
-    headers = {'Origin':'https://ggm.fablelabs.no'}
+    headers = {'Origin':'https://author.gingergm.com'}
     assert client.put(base,json=data,headers=headers).status_code == 200
     assert client.put(base,json=data,headers=headers).json()['generation'] == 1
     monkeypatch.setattr(worker,'credential',lambda:'fixture')

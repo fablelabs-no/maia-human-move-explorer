@@ -64,7 +64,7 @@ Record cold load, warm median/p95/max and peak RSS. Prefer 5M unless 23M remains
 
 The opening trainers are available at `/portsmouth` and `/kilkenny`. Both use the same interactive trainer client and server-side Maia/Stockfish services; their repertoire data remains separate.
 
-The authenticated Course Studio is served at `https://ggm.fablelabs.no/` and proxies its database and publication API through
+The authenticated Course Studio is served at `https://author.gingergm.com/` and proxies its database and publication API through
 the Maia service. Configure `/etc/maia-human-move-explorer.env` on the host (mode `0600`, readable
 by root) with:
 
@@ -72,7 +72,7 @@ by root) with:
 GINGERGM_STUDIO_API_BASE=https://gingergm-opening-drill-api.fablelabs.workers.dev/v1/studio
 STUDIO_PROXY_SECRET=<the matching Worker proxy secret>
 # Optional for local/staging hosts; production is allowed by default:
-STUDIO_ALLOWED_ORIGINS=https://ggm.fablelabs.no,https://maia.fablelabs.no
+STUDIO_ALLOWED_ORIGINS=https://author.gingergm.com,https://maia.fablelabs.no
 ```
 
 The proxy secret is injected server-side and must never appear in browser JavaScript, HTML,

@@ -13,7 +13,7 @@ from app.beyond_basics_names import renamed_text
 
 
 async def review_state(request, manifest):
-    if request.headers.get("origin") != "https://ggm.fablelabs.no" and request.method != "GET":
+    if request.headers.get("origin") != "https://author.gingergm.com" and request.method != "GET":
         raise HTTPException(403, "Invalid origin")
     if request.method not in {"GET", "PUT"}:
         raise HTTPException(405, "Method not allowed")

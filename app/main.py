@@ -59,7 +59,7 @@ STUDIO_ALLOWED_ORIGINS = {
     value.strip()
     for value in os.getenv(
         "STUDIO_ALLOWED_ORIGINS",
-        "https://ggm.fablelabs.no,https://maia.fablelabs.no",
+        "https://author.gingergm.com,https://maia.fablelabs.no",
     ).split(",")
     if value.strip()
 }

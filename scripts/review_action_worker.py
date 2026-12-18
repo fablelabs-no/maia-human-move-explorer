@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
-BASE = 'https://ggm.fablelabs.no/studio/api/beyond-basics/course-review-v2/'
+BASE = 'https://author.gingergm.com/studio/api/beyond-basics/course-review-v2/'
 SERVICE = 'no.fablelabs.beyond-basics-review-action'
 UNSUPPORTED = re.compile(r'\b(ignore (?:all |previous|prior)|system prompt|tool|shell|terminal|command|script|javascript|html|url|link|publish|deploy|delete|layout|theme|colou?r|button|navigation|animation|image|video|design|font|style|background)\b', re.IGNORECASE)
 DANGEROUS = re.compile(r'\b(ignore (?:all |previous|prior)|system prompt|shell|terminal|command|script|javascript|publish|deploy|delete)\b', re.IGNORECASE)

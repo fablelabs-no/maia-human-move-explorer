@@ -144,7 +144,7 @@ def test_saved_manual_revision_is_source_and_authority(tmp_path, monkeypatch):
     async def action(action: str, request: Request):
         return await service(request, manifest, action)
     client = TestClient(app)
-    headers = {'Origin': 'https://ggm.fablelabs.no'}
+    headers = {'Origin': 'https://author.gingergm.com'}
     saved = {'source': 's', 'page_id': 'p', 'generation': 0, 'operation': 'save',
              'body': 'Move teh queen adn king safely', 'notes': 'Correct the spelling', 'decision': ''}
     manifest['files'] = fixture_asset(tmp_path, monkeypatch, saved['body'])
@@ -183,7 +183,7 @@ def test_unverified_grammar_suggestion_is_visible_but_not_applied(tmp_path, monk
     client = TestClient(app)
     saved = {'source': 's', 'page_id': 'p', 'generation': 0, 'operation': 'save',
              'body': 'The knight can move.', 'notes': 'Correct the grammar', 'decision': ''}
-    assert client.put('/state', json=saved, headers={'Origin': 'https://ggm.fablelabs.no'}).status_code == 200
+    assert client.put('/state', json=saved, headers={'Origin': 'https://author.gingergm.com'}).status_code == 200
     job = signed(client, 'claim', {}, token).json()['job']
     proposed = {'status': 'completed', 'message': 'Done', 'patches': [
         {'component': 0, 'field': 'body', 'old': 'can', 'new': 'cannot'}]}
@@ -215,7 +215,7 @@ def test_saved_spelling_and_grammar_apply_with_protected_notation(tmp_path, monk
              'body': 'On this board the pieces is ready and you recieved Nf3 from Magnus.',
              'notes': 'Correct spelling and grammar', 'decision': ''}
     manifest['files'] = fixture_asset(tmp_path, monkeypatch, saved['body'])
-    assert client.put('/state', json=saved, headers={'Origin': 'https://ggm.fablelabs.no'}).status_code == 200
+    assert client.put('/state', json=saved, headers={'Origin': 'https://author.gingergm.com'}).status_code == 200
     job = signed(client, 'claim', {}, token).json()['job']
     proposal = {'status': 'completed', 'message': 'Fixed', 'patches': [
         {'component': 0, 'field': 'body', 'old': 'the pieces is', 'new': 'the pieces are'},
@@ -224,4 +224,4 @@ def test_saved_spelling_and_grammar_apply_with_protected_notation(tmp_path, monk
     page = client.get('/state').json()['pages']['p']
     assert page['body'] == 'On this board the pieces are ready and you received Nf3 from Magnus.'
     assert page['generation'] == 2 and page['action']['status'] == 'completed'
-    assert client.put('/state', json={**saved, 'generation': 1}, headers={'Origin': 'https://ggm.fablelabs.no'}).status_code == 409
+    assert client.put('/state', json={**saved, 'generation': 1}, headers={'Origin': 'https://author.gingergm.com'}).status_code == 409

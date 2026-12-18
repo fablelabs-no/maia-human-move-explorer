@@ -13,7 +13,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 PREFIX = "/studio/api/runtime-proof"
 LOG_PATH = PREFIX + "/redacted"
-HOST = b"ggm.fablelabs.no"
+HOST = b"author.gingergm.com"
 UPSTREAM = (
     "https://gingergm-opening-drill-api.fablelabs.workers.dev"
     "/v1/runtime-proof-internal/received"

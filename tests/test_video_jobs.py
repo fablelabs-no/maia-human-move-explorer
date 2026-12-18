@@ -9,7 +9,7 @@ from app.video_jobs import JobError, JobStore, canonical_source
 COURSE = "course-one"
 URL = "https://www.youtube.com/watch?v=8y9gWaB8zk4"
 BASE = f"/studio/api/courses/{COURSE}/extractions"
-HEADERS = {"Origin": "https://ggm.fablelabs.no", "X-CSRF-Token": "test-csrf"}
+HEADERS = {"Origin": "https://author.gingergm.com", "X-CSRF-Token": "test-csrf"}
 FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
 
 
