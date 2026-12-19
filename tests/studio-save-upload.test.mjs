@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 import { createUploadPanel } from "../app/static/studio-upload-panel.mjs";
-import { StagedUpload } from "../app/static/studio-upload.mjs?v=20261030-lock-contention";
+import { StagedUpload } from "../app/static/studio-upload.mjs?v=20261219-429-backoff";
 
 // Execute the production save body with the real upload panel. No browser,
 // network, provider or persisted course mutation; only deterministic local fixtures.
@@ -14,8 +14,8 @@ assert.ok(start >= 0 && end > start);
 const saveSource = source.slice(start, end);
 
 function setup(record = null) {
-  const nodes = Object.fromEntries(["title", "video", "thumbnail", "start", "check", "pause", "status", "progress"].map(id => [id, {
-    value: "", listeners: {}, addEventListener(event, listener) { this.listeners[event] = listener; },
+  const nodes = Object.fromEntries(["title", "video", "thumbnail", "start", "check", "pause", "recover", "status", "progress"].map(id => [id, {
+    value: "", listeners: {}, addEventListener(event, listener) { this.listeners[event] = listener; }, setAttribute() {},
   }]));
   const state = { user: { id: "fixture-owner" }, courseID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", revision: 207, view: "game-videos",
     document: { metadata: { slug: "cowboy-kilkenny", priceTier: "usd-4.99", title: "Saved title", videos: [{ id: "supplemental-keep" }], courseVideo: { id: "main-keep" } }, sourcePGN: "fixture" }, savedSnapshot: "older draft" };
@@ -68,7 +68,7 @@ test("edits during production save remain dirty and upload controls stay disable
   await s.nodes.video.listeners.change(); assert.equal(s.calls.length, 0);
 });
 
-test("save refresh pauses the old context without rebinding or clearing its immutable upload record", async () => {
+test("save refresh pauses and read-only reconciles the old context without rebinding or clearing it", async () => {
   const record = { schema: 1, actorID: "fixture-owner", courseID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", draftRevision: 207,
     uploadID: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", title: "Existing upload", state: "paused",
     files: { video: { byteLength: 5, mimeType: "video/mp4", parts: [] }, thumbnail: { byteLength: 9, mimeType: "image/png", parts: [] } } };
@@ -81,7 +81,11 @@ test("save refresh pauses the old context without rebinding or clearing its immu
     assert.deepEqual(paused, [207]); assert.deepEqual([...s.storage.entries()], before);
     s.nodes.video.files = [new Blob(["video"], { type: "video/mp4" })];
     await s.nodes.video.listeners.change();
-    assert.match(s.nodes.status.textContent, /draft changed/); assert.equal(s.calls.length, 0);
+    assert.match(s.nodes.status.textContent, /Fixture stops before reservation/);
+    assert.equal(s.calls.length, 1);
+    assert.equal(s.calls[0].path, "/courses/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/offline-video/uploads/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/operations");
+    assert.equal(s.calls[0].options.method, undefined);
+    assert.equal(s.calls[0].options.body, undefined);
     assert.deepEqual([...s.storage.entries()], before);
   } finally { StagedUpload.prototype.pause = original; }
 });

@@ -9,7 +9,10 @@ const PRODUCTS = { "cowboy-kilkenny": "com.gingergm.openingdrill.cowboy.kilkenny
 // A 503 can arrive before the Worker issues a prepared permit. Re-read the
 // ledger, but re-use only the identical unexpired prepared permit. Issued,
 // expired, changed, and unreadable outcomes are never replayed by the browser.
-const MAX_AUTOMATIC_503_RECONCILIATIONS = 2;
+const MAX_AUTOMATIC_TRANSIENT_RECONCILIATIONS = 2;
+const RETRYABLE_OPERATION_STATUSES = new Set([429, 503]);
+const DEFAULT_429_BACKOFF_MS = [10000, 30000];
+const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 export function paidUploadCourse(metadata = {}) {
   const product = Object.hasOwn(PRODUCTS, metadata.slug) && PRODUCTS[metadata.slug];
   return Boolean(product && (Object.hasOwn(metadata, "priceTier")
@@ -43,8 +46,8 @@ function sameOperation(a, b) {
     && a.token.deadlineAt > Date.now() && JSON.stringify(a.intent) === JSON.stringify(b.intent);
 }
 export class StagedUpload {
-  constructor({ api, storage, courseID, actorID, revision, metadata, chapterID = null, onProgress = () => {}, onPreparing = () => {} }) {
-    Object.assign(this, { api, storage, courseID, actorID, revision, metadata, chapterID, onProgress, onPreparing });
+  constructor({ api, storage, courseID, actorID, revision, metadata, chapterID = null, onProgress = () => {}, onPreparing = () => {}, wait = sleep }) {
+    Object.assign(this, { api, storage, courseID, actorID, revision, metadata, chapterID, onProgress, onPreparing, wait });
     requireValue(courseID && actorID, "Sign in and open a saved course first.");
     this.key = `gingergm-staged-upload-v1:${actorID}:${courseID}${chapterID ? `:chapter:${chapterID}` : ""}`;
     this.baseKey = this.key;
@@ -103,25 +106,50 @@ export class StagedUpload {
       else requireValue(["create_multipart", "complete_multipart"].includes(intent.action), "Unknown prepared operation.");
     }
   }
-  async reconcileTemporary503(record, path, operation) {
-    for (let attempt = 0; attempt < MAX_AUTOMATIC_503_RECONCILIATIONS; attempt++) {
-      let remote;
-      try { remote = await this.request(path); this.validateRemote(record, remote); }
-      catch { continue; } // The original 503 remains authoritative until a read proves state.
-      record.progress = this.progress(remote);
-      if (KINDS.every(kind => remote.files[kind].stored)) { record.state = "staged"; this.save(record); return "staged"; }
-      if (remote.blocked) {
-        record.state = "blocked"; this.save(record);
-        throw new Error("Upload progress was checked. The last operation is uncertain or expired and will not be repeated.");
-      }
-      if (!remote.operation || sameOperation(operation, remote.operation)) {
-        record.state = "uploading"; this.save(record); return "continue";
-      }
-      record.state = "paused"; this.save(record);
-      throw new Error("Upload progress was checked, but the prepared operation changed. It will not be repeated.");
+  async readReconciledOperation(record, path, operation) {
+    const remote = await this.request(path); this.validateRemote(record, remote);
+    record.progress = this.progress(remote);
+    if (KINDS.every(kind => remote.files[kind].stored)) { record.state = "staged"; this.save(record); return { outcome: "staged", remote }; }
+    if (remote.blocked) {
+      record.state = "blocked"; this.save(record);
+      throw new Error("Upload progress was checked. The last operation is uncertain or expired and will not be repeated.");
+    }
+    if (!remote.operation || sameOperation(operation, remote.operation)) {
+      record.state = "uploading"; this.save(record); return { outcome: "continue", remote };
     }
     record.state = "paused"; this.save(record);
-    throw new Error("Upload service is temporarily unavailable. Saved progress was retained; the last operation was not repeated.");
+    throw new Error("Upload progress was checked, but the prepared operation changed. It will not be repeated.");
+  }
+  async reconcileTransientFailure(record, path, operation, error, reconciliationIndex) {
+    // A status alone never authorizes a replay. First prove the exact permit is
+    // still prepared; after a 429 wait, prove it again immediately before run().
+    let result;
+    for (let attempt = 0; attempt < MAX_AUTOMATIC_TRANSIENT_RECONCILIATIONS; attempt++) {
+      try { result = await this.readReconciledOperation(record, path, operation); }
+      catch (reconciliationError) {
+        if (reconciliationError?.message?.startsWith("Upload progress was checked")) throw reconciliationError;
+        continue;
+      }
+      if (result.outcome === "staged" || error.status !== 429 || !result.remote.operation) return result.outcome;
+      const requested = error.retryAfterMilliseconds;
+      const delay = Number.isSafeInteger(requested) && requested >= 0
+        ? requested : DEFAULT_429_BACKOFF_MS[reconciliationIndex] ?? DEFAULT_429_BACKOFF_MS.at(-1);
+      // Never sleep through the immutable permit's deadline. A fresh read after
+      // the wait is required; expiry leaves the record blocked rather than replayed.
+      if (operation.token.deadlineAt <= Date.now() + delay) break;
+      await this.wait(delay);
+      if (this.paused) { record.state = "paused"; this.save(record); return "paused"; }
+      try { result = await this.readReconciledOperation(record, path, operation); }
+      catch (reconciliationError) {
+        if (reconciliationError?.message?.startsWith("Upload progress was checked")) throw reconciliationError;
+        continue;
+      }
+      return result.outcome;
+    }
+    record.state = "paused"; this.save(record);
+    throw new Error(error.status === 429
+      ? "Upload service is busy. Saved progress was retained; the last operation was not repeated."
+      : "Upload service is temporarily unavailable. Saved progress was retained; the last operation was not repeated.");
   }
   // Restart is an explicit new reservation, never a rebase or a retry of old effects.
   // Keep every old slot intact, including records in other tabs.
@@ -195,7 +223,7 @@ export class StagedUpload {
     requireValue(!this.busy, "An upload is already running in this tab.");
     requireValue(this.chapterID || paidUploadCourse(this.metadata), FREE_UPLOAD_EXPLANATION);
     this.busy = true; this.paused = false;
-    let record, automatic503Recoveries = 0;
+    let record, automaticTransientRecoveries = 0;
     try {
       const files = { video: await fingerprint(video, "video", (done, total) => this.onPreparing(done, total)), thumbnail: await fingerprint(thumbnail, "thumbnail") };
       requireValue(!this.paused, "Upload paused before any new operation.");
@@ -248,11 +276,11 @@ export class StagedUpload {
             body ? `bytes ${intent.offset}-${intent.offset + intent.byteLength - 1}/${files[intent.kind].byteLength}` : undefined);
           // A later chunk uses a distinct durable permit and can independently
           // reconcile a temporary outage.
-          automatic503Recoveries = 0;
+          automaticTransientRecoveries = 0;
         } catch (error) {
-          if (error?.status === 503 && automatic503Recoveries++ < MAX_AUTOMATIC_503_RECONCILIATIONS) {
-            const outcome = await this.reconcileTemporary503(record, path, operation);
-            if (outcome === "staged") return record;
+          if (RETRYABLE_OPERATION_STATUSES.has(error?.status) && automaticTransientRecoveries++ < MAX_AUTOMATIC_TRANSIENT_RECONCILIATIONS) {
+            const outcome = await this.reconcileTransientFailure(record, path, operation, error, automaticTransientRecoveries - 1);
+            if (outcome === "staged" || outcome === "paused") return record;
             continue;
           }
           throw error;

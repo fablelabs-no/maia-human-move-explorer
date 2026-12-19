@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createUploadPanel } from "../app/static/studio-upload-panel.mjs";
-import { StagedUpload } from "../app/static/studio-upload.mjs?v=20261217-upload-ux";
+import { StagedUpload } from "../app/static/studio-upload.mjs?v=20261219-429-backoff";
 import fs from "node:fs";
 function dom() {
   const nodes = Object.fromEntries(["title", "video", "thumbnail", "start", "check", "recover", "pause", "status", "progress"].map(id => [id, { value: "", disabled: false, listeners: {}, addEventListener(event, fn) { this.listeners[event] = fn; }, setAttribute(name, value) { this[name] = value; } }]));
@@ -80,9 +80,10 @@ test("blocked saved upload exposes only the read-only progress check", () => {
 });
 test("Studio revisions the recovery-control module so a reload cannot retain its pre-control cache entry", () => {
   const source = fs.readFileSync(new URL("../app/static/studio.js", import.meta.url), "utf8");
-  assert.match(source, /studio-upload-panel\.mjs\?v=20261219-503-reconcile/);
+  assert.match(source, /studio-upload-panel\.mjs\?v=20261219-429-backoff/);
+  assert.match(source, /studio-api\.mjs\?v=20261219-429-backoff/);
   const document = fs.readFileSync(new URL("../app/static/studio.html", import.meta.url), "utf8");
-  assert.match(document, /studio\.js\?v=20261219-503-reconcile/);
+  assert.match(document, /studio\.js\?v=20261219-429-backoff/);
 });
 test("cancelling the chooser leaves the next file selection usable", async () => {
   const { root, nodes } = dom(); let runs = 0;

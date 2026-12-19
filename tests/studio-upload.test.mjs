@@ -4,7 +4,7 @@ import { StagedUpload, CHUNK_BYTES, paidUploadCourse, PRIVATE_UPLOADS_ENABLED } 
 import { StudioAPI } from "../app/static/studio-api.mjs";
 const courseID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", uploadID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 const metadata = { slug: "cowboy-kilkenny", priceTier: "usd-4.99", courseVideo: { id: "keep" }, videos: [{ id: "keep-too" }] };
-function setup({ lostPrepare = false, lostExecute = false, uncertain = false, temporary503Failures = 0, lostReserve = false } = {}) {
+function setup({ lostPrepare = false, lostExecute = false, uncertain = false, temporary503Failures = 0, temporary429Failures = 0, retryAfterMilliseconds = 2000, lostReserve = false } = {}) {
   const stored = new Map(), storage = { getItem: k => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: k => stored.delete(k), get length() { return stored.size; }, key: i => [...stored.keys()][i] ?? null };
   const inputs = { video: new Blob([new Uint8Array(CHUNK_BYTES + 3).fill(7)], { type: "video/mp4" }), thumbnail: new Blob([new Uint8Array(3).fill(8)], { type: "image/png" }), title: "Private lesson" };
   const remote = { uploadID, draftRevision: 207, title: inputs.title, revision: 0, blocked: false, operation: null, files: Object.fromEntries(["video", "thumbnail"].map(k => [k, { byteLength: inputs[k].size, offset: 0, stored: false, created: false, parts: [] }])) };
@@ -29,6 +29,10 @@ function setup({ lostPrepare = false, lostExecute = false, uncertain = false, te
       if (temporary503Failures > 0) {
         temporary503Failures--;
         throw Object.assign(Error("temporary provider outage"), { status: 503 });
+      }
+      if (temporary429Failures > 0) {
+        temporary429Failures--;
+        throw Object.assign(Error("temporary ingress capacity"), { status: 429, ...(retryAfterMilliseconds === null ? {} : { retryAfterMilliseconds }) });
       }
       effects.push(op.token.id);
       if (uncertain) { remote.operation = null; remote.blocked = true; throw Error("uncertain effect"); }
@@ -74,6 +78,34 @@ test("two consecutive 503s reconcile the exact prepared permit before continuing
   assert.equal(s.prepares.length, 7); // No replacement prepared permit.
   assert.equal(s.executionBodies[0], s.executionBodies[1]);
   assert.equal(s.executionBodies[1], s.executionBodies[2]);
+});
+test("429 backs off, rereads the identical unissued permit, then continues once", async () => {
+  const s = setup({ temporary429Failures: 1 }), waits = [];
+  assert.equal((await s.make({ wait: async milliseconds => waits.push(milliseconds) }).run(s.inputs)).state, "staged");
+  assert.deepEqual(waits, [2000]);
+  assert.equal(s.effects.length, 7);
+  assert.equal(s.prepares.length, 7);
+  assert.equal(s.executionBodies[0], s.executionBodies[1]);
+});
+test("429 without Retry-After uses bounded 10s then 30s backoff", async () => {
+  const s = setup({ temporary429Failures: 2, retryAfterMilliseconds: null }), waits = [];
+  assert.equal((await s.make({ wait: async milliseconds => waits.push(milliseconds) }).run(s.inputs)).state, "staged");
+  assert.deepEqual(waits, [10000, 30000]); assert.equal(s.effects.length, 7); assert.equal(s.prepares.length, 7);
+});
+test("pause during 429 backoff performs no further write", async () => {
+  const s = setup({ temporary429Failures: 1 }); let uploader;
+  uploader = s.make({ wait: async () => uploader.pause() });
+  assert.equal((await uploader.run(s.inputs)).state, "paused");
+  assert.equal(s.effects.length, 0); assert.equal(s.prepares.length, 1); assert.equal(s.executionBodies.length, 1);
+});
+test("429 does not replay when the prepared permit expires during backoff", async () => {
+  const s = setup({ temporary429Failures: 1 }), original = s.api.executeStagedOperation;
+  s.api.executeStagedOperation = async (...args) => {
+    try { return await original(...args); }
+    catch (error) { if (error.status === 429) s.remote.operation.token.deadlineAt = Date.now(); throw error; }
+  };
+  await assert.rejects(s.make({ wait: async () => { throw Error("must not wait"); } }).run(s.inputs), /prepared operation changed/);
+  assert.equal(s.effects.length, 0); assert.equal(s.prepares.length, 1); assert.equal(s.executionBodies.length, 1);
 });
 test("third consecutive 503 exhausts automatic recovery and leaves the same permit paused", async () => {
   const s = setup({ temporary503Failures: 3 });
@@ -151,6 +183,22 @@ test("staged PUT preserves the bounded 503 diagnostic without exposing response 
   });
 });
 
+test("staged PUT exposes only bounded 429 retry timing", async () => {
+  const api = new StudioAPI("/studio/api", async () => new Response(JSON.stringify({ error: { code: "upload_body_busy" } }), { status: 429, headers: { "Retry-After": "2" } }));
+  await assert.rejects(api.executeStagedOperation("/test", 2), error => {
+    assert.equal(error.status, 429); assert.equal(error.retryAfterMilliseconds, 2000);
+    assert.equal(error.message, "Upload paused: the upload service is busy (HTTP 429). Check progress before retrying.");
+    return true;
+  });
+});
+test("staged PUT preserves a valid HTTP-date Retry-After instead of shortening it", async () => {
+  const future = new Date(Date.now() + 60000).toUTCString();
+  const api = new StudioAPI("/studio/api", async () => new Response(JSON.stringify({ error: { code: "upload_body_busy" } }), { status: 429, headers: { "Retry-After": future } }));
+  await assert.rejects(api.executeStagedOperation("/test", 2), error => {
+    assert.equal(error.status, 429); assert.ok(error.retryAfterMilliseconds >= 50000 && error.retryAfterMilliseconds <= 60000);
+    return true;
+  });
+});
 test("staged PUT maps a non-Studio 503 without exposing raw response content", async () => {
   const api = new StudioAPI("/studio/api", async () => new Response("<html>provider secret response</html>", { status: 503 }));
   await assert.rejects(api.executeStagedOperation("/test", 2), error => {

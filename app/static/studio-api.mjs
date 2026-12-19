@@ -21,8 +21,18 @@ const ROUTES = Object.freeze({
 });
 
 const STAGED_UPLOAD_FAILURE_MESSAGES = new Map([
+  [429, "Upload paused: the upload service is busy (HTTP 429). Check progress before retrying."],
   [503, "Upload paused: the upload service is temporarily unavailable (HTTP 503). Check progress before retrying."],
 ]);
+function retryAfterMilliseconds(value, now = Date.now()) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  if (/^\d+$/.test(value)) {
+    const milliseconds = Number(value) * 1000;
+    return Number.isSafeInteger(milliseconds) && milliseconds >= 0 ? milliseconds : null;
+  }
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? Math.max(0, timestamp - now) : null;
+}
 
 function stagedUploadFailureMessage(status) {
   return STAGED_UPLOAD_FAILURE_MESSAGES.get(status) || "Upload paused. Check progress before retrying.";
@@ -90,6 +100,7 @@ export class StudioAPI {
     if (!response.ok) {
       const code = data?.error?.code;
       const error = new StudioAPIError(stagedUploadFailureMessage(response.status), { status: response.status, code });
+      error.retryAfterMilliseconds = retryAfterMilliseconds(response.headers.get("Retry-After"));
       if (response.status === 401 && this.onUnauthorized) this.onUnauthorized(error);
       throw error;
     }
