@@ -83,7 +83,9 @@ test("Studio revisions the recovery-control module so a reload cannot retain its
   assert.match(source, /studio-upload-panel\.mjs\?v=20261219-429-backoff/);
   assert.match(source, /studio-api\.mjs\?v=20261219-429-backoff/);
   const document = fs.readFileSync(new URL("../app/static/studio.html", import.meta.url), "utf8");
-  assert.match(document, /studio\.js\?v=20261219-429-backoff/);
+  assert.match(source, /studio-batch-upload\.mjs\?v=20261219-batch-upload/);
+  assert.match(document, /studio\.js\?v=20261219-batch-upload/);
+  assert.match(document, /studio\.css\?v=20261219-batch-upload/);
 });
 test("cancelling the chooser leaves the next file selection usable", async () => {
   const { root, nodes } = dom(); let runs = 0;

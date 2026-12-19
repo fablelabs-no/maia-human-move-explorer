@@ -79,6 +79,15 @@ test("two consecutive 503s reconcile the exact prepared permit before continuing
   assert.equal(s.executionBodies[0], s.executionBodies[1]);
   assert.equal(s.executionBodies[1], s.executionBodies[2]);
 });
+test("a locally staged chapter record still rejects reselected same-size or different-size bytes", async () => {
+  const s = setup();
+  await s.make().run(s.inputs);
+  const sameSize = new Blob([new Uint8Array(s.inputs.video.size).fill(3)], { type: "video/mp4" });
+  const differentSize = new Blob([new Uint8Array(s.inputs.video.size - 1).fill(7)], { type: "video/mp4" });
+  await assert.rejects(s.make().run({ ...s.inputs, video: sameSize }), /exact same video/);
+  await assert.rejects(s.make().run({ ...s.inputs, video: differentSize }), /exact same video/);
+  assert.equal(s.effects.length, 7);
+});
 test("429 backs off, rereads the identical unissued permit, then continues once", async () => {
   const s = setup({ temporary429Failures: 1 }), waits = [];
   assert.equal((await s.make({ wait: async milliseconds => waits.push(milliseconds) }).run(s.inputs)).state, "staged");

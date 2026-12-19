@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex,nofollow,noarchive">
   <title>GingerGM Course Studio</title>
   <link rel="icon" type="image/svg+xml" href="/static/studio-favicon.svg">
-  <link rel="stylesheet" href="/static/studio.css?v=20261030-hint-studio">
+  <link rel="stylesheet" href="/static/studio.css?v=20261219-batch-upload">
   <link rel="stylesheet" href="/static/vendor/chessground/chessground.base.css?v=9.2.1">
   <link rel="stylesheet" href="/static/vendor/chessground/chessground.cburnett.css?v=9.2.1">
 
@@ -121,6 +121,13 @@
           <p data-upload="status" role="status" aria-live="polite">Private uploads are not enabled.</p>
           <progress data-upload="progress" value="0" max="1" aria-label="Acknowledged upload bytes" hidden></progress>
           <button data-upload="start" type="button" hidden disabled></button><button data-upload="check" class="secondary" type="button" hidden disabled>Check progress</button><button data-upload="recover" class="secondary" type="button" hidden disabled>Start a new upload</button><button data-upload="pause" type="button" hidden disabled></button>
+        </section>
+        <section id="batch-upload-panel" class="tool-card video-editor-card" aria-label="Upload chapter videos" hidden>
+          <div class="card-heading"><div><h2>Upload chapter videos</h2><p>Select a folder or several MP4 files. Match each file to a chapter before uploading.</p></div></div>
+          <div class="heading-actions"><label class="secondary file-action">Choose folder<input data-batch-upload="folder" type="file" accept="video/mp4" multiple webkitdirectory></label><label class="secondary file-action">Choose MP4 files<input data-batch-upload="files" type="file" accept="video/mp4" multiple></label></div>
+          <div data-batch-upload="preview" class="batch-upload-preview" aria-live="polite"></div>
+          <p data-batch-upload="status" role="status" aria-live="polite">No files selected.</p>
+          <div class="heading-actions"><button data-batch-upload="start" type="button" disabled>Upload all</button><button data-batch-upload="pause" class="secondary" type="button" disabled>Pause</button></div>
         </section>
       </section>
 
@@ -263,7 +270,7 @@
 
   <!-- Revision the root module with its nested document dependency: a normal
        reload must not retain an entrypoint that imports the pre-repair hint normaliser. -->
-  <script type="module" src="/static/studio.js?v=20261219-429-backoff"></script>
+  <script type="module" src="/static/studio.js?v=20261219-batch-upload"></script>
 
 </body>
 </html>

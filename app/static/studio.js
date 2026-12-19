@@ -8,6 +8,7 @@ import { createExtractionPanel } from "./studio-extraction.mjs?v=20260926-writin
 // kept open through a failed upload; a normal reload must not retain the
 // pre-control module from its HTTP cache.
 import { createUploadPanel } from "./studio-upload-panel.mjs?v=20261219-429-backoff";
+import { createBatchUpload } from "./studio-batch-upload.mjs?v=20261219-batch-upload";
 import { StudioAPI, analysisAPI, importedCoursePayload } from "./studio-api.mjs?v=20261219-429-backoff";
 
 import { EngineAnalysisController, engineEvaluationText, whiteEvaluationPercent } from "./studio-engine.mjs?v=20260902-progressive-engine";
@@ -71,6 +72,25 @@ const uploadPanel = createUploadPanel({ api, root: $("staged-upload-panel"), get
   if (!await saveDraft({quiet:true})) return false;
   void startChapterVideoValidation(record.chapterID);
   return true;
+} });
+const batchUploadPanel = createBatchUpload({ api, root: $("batch-upload-panel"), getContext: () => state.user && state.document && Array.isArray(state.document.chapterSources) ? {
+  actorID: state.user.id, courseID: state.courseID, revision: state.revision, metadata: state.document.metadata,
+  chapters: state.document.chapterSources, chapterID: state.document.activeChapterID,
+} : null, onComplete: async records => {
+  // Do not save one attachment at a time: that would advance the revision and
+  // make the remaining immutable upload reservations unsafe to attach.
+  if (!Array.isArray(records) || !records.length) return true;
+  if (new Set(records.map(record => record.chapterID)).size !== records.length) return false;
+  const next = syncActiveChapter(state.document);
+  for (const record of records) {
+    const chapter = next.chapterSources?.find(item => item.id === record.chapterID);
+    if (!chapter || chapter.video || (chapter.videoUploadID && chapter.videoUploadID !== record.uploadID)) return false;
+    chapter.videoUploadID = record.uploadID; delete chapter.video;
+  }
+  commit(next);
+  const saved = await saveDraft({quiet:true});
+  if (saved) records.forEach(record => void startChapterVideoValidation(record.chapterID));
+  return saved;
 } });
 const pieceAssets = {K:"white-king",Q:"white-queen",R:"white-rook",B:"white-bishop",N:"white-knight",P:"white-pawn",k:"black-king",q:"black-queen",r:"black-rook",b:"black-bishop",n:"black-knight",p:"black-pawn"};
 const pieceNames = {K:"white king",Q:"white queen",R:"white rook",B:"white bishop",N:"white knight",P:"white pawn",k:"black king",q:"black queen",r:"black rook",b:"black bishop",n:"black knight",p:"black pawn"};
@@ -387,7 +407,7 @@ async function performSaveDraft() {
     state.currentCourse = payload.course || state.currentCourse;
     state.revision = saved.revision ?? payload.revision ?? startingRevision + 1;
     state.savedSnapshot = JSON.stringify(savedDocument);
-    uploadPanel.refresh();
+    uploadPanel.refresh(); if (typeof batchUploadPanel !== "undefined") batchUploadPanel.refresh();
     if (state.view === "game-videos" && !Array.isArray(state.document.chapterSources)) extractionPanel.refresh();
     if (!dirty()) clearCrashRecovery();
     else saveCrashRecovery();
@@ -555,6 +575,7 @@ function renderChapterVideo() {
   if (chapterFirst) extractionPanel.suspend();
   document.querySelector('[data-panel="chapter-video"] .page-heading').after($('staged-upload-panel'));
   if (chapterFirst && !state.document.activeChapterID) uploadPanel.clear(); else uploadPanel.refresh();
+  if (chapterFirst) batchUploadPanel.refresh(); else batchUploadPanel.clear();
   if ($('chapter-video-actions')) $('chapter-video-actions').hidden = !chapterFirst;
   if (chapterFirst) {
     const active = syncActiveChapter(state.document).chapterSources.find(c => c.id === state.document.activeChapterID);
