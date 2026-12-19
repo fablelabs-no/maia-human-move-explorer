@@ -12,6 +12,7 @@ const PRODUCTS = { "cowboy-kilkenny": "com.gingergm.openingdrill.cowboy.kilkenny
 const MAX_AUTOMATIC_TRANSIENT_RECONCILIATIONS = 2;
 const RETRYABLE_OPERATION_STATUSES = new Set([429, 503]);
 const DEFAULT_429_BACKOFF_MS = [10000, 30000];
+const MAX_RETRY_AFTER_MS = 60000;
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 export function paidUploadCourse(metadata = {}) {
   const product = Object.hasOwn(PRODUCTS, metadata.slug) && PRODUCTS[metadata.slug];
@@ -134,6 +135,9 @@ export class StagedUpload {
       const requested = error.retryAfterMilliseconds;
       const delay = Number.isSafeInteger(requested) && requested >= 0
         ? requested : DEFAULT_429_BACKOFF_MS[reconciliationIndex] ?? DEFAULT_429_BACKOFF_MS.at(-1);
+      // Honour at most 60 seconds; a longer server instruction is not shortened
+      // into a retry. Keep the immutable permit paused for explicit recovery.
+      if (delay > MAX_RETRY_AFTER_MS) break;
       // Never sleep through the immutable permit's deadline. A fresh read after
       // the wait is required; expiry leaves the record blocked rather than replayed.
       if (operation.token.deadlineAt <= Date.now() + delay) break;

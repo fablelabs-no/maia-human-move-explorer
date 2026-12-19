@@ -87,6 +87,16 @@ test("429 backs off, rereads the identical unissued permit, then continues once"
   assert.equal(s.prepares.length, 7);
   assert.equal(s.executionBodies[0], s.executionBodies[1]);
 });
+test("429 honors a 60-second Retry-After while the prepared permit remains valid", async () => {
+  const s = setup({ temporary429Failures: 1, retryAfterMilliseconds: 60000 }), waits = [];
+  assert.equal((await s.make({ wait: async milliseconds => waits.push(milliseconds) }).run(s.inputs)).state, "staged");
+  assert.deepEqual(waits, [60000]); assert.equal(s.effects.length, 7); assert.equal(s.prepares.length, 7);
+});
+test("429 longer than 60 seconds pauses instead of shortening the server delay", async () => {
+  const s = setup({ temporary429Failures: 1, retryAfterMilliseconds: 61000 });
+  await assert.rejects(s.make({ wait: async () => { throw Error("must not wait"); } }).run(s.inputs), /service is busy/);
+  assert.equal(s.effects.length, 0); assert.equal(s.prepares.length, 1); assert.equal(s.executionBodies.length, 1);
+});
 test("429 without Retry-After uses bounded 10s then 30s backoff", async () => {
   const s = setup({ temporary429Failures: 2, retryAfterMilliseconds: null }), waits = [];
   assert.equal((await s.make({ wait: async milliseconds => waits.push(milliseconds) }).run(s.inputs)).state, "staged");
@@ -192,10 +202,10 @@ test("staged PUT exposes only bounded 429 retry timing", async () => {
   });
 });
 test("staged PUT preserves a valid HTTP-date Retry-After instead of shortening it", async () => {
-  const future = new Date(Date.now() + 60000).toUTCString();
+  const future = new Date(Date.now() + 60500).toUTCString();
   const api = new StudioAPI("/studio/api", async () => new Response(JSON.stringify({ error: { code: "upload_body_busy" } }), { status: 429, headers: { "Retry-After": future } }));
   await assert.rejects(api.executeStagedOperation("/test", 2), error => {
-    assert.equal(error.status, 429); assert.ok(error.retryAfterMilliseconds >= 50000 && error.retryAfterMilliseconds <= 60000);
+    assert.equal(error.status, 429); assert.ok(error.retryAfterMilliseconds >= 59000 && error.retryAfterMilliseconds <= 60500);
     return true;
   });
 });
