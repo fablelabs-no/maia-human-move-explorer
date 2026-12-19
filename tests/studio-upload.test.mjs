@@ -4,11 +4,11 @@ import { StagedUpload, CHUNK_BYTES, paidUploadCourse, PRIVATE_UPLOADS_ENABLED } 
 import { StudioAPI } from "../app/static/studio-api.mjs";
 const courseID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", uploadID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 const metadata = { slug: "cowboy-kilkenny", priceTier: "usd-4.99", courseVideo: { id: "keep" }, videos: [{ id: "keep-too" }] };
-function setup({ lostPrepare = false, lostExecute = false, uncertain = false, lostReserve = false } = {}) {
+function setup({ lostPrepare = false, lostExecute = false, uncertain = false, temporary503Failures = 0, lostReserve = false } = {}) {
   const stored = new Map(), storage = { getItem: k => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: k => stored.delete(k), get length() { return stored.size; }, key: i => [...stored.keys()][i] ?? null };
   const inputs = { video: new Blob([new Uint8Array(CHUNK_BYTES + 3).fill(7)], { type: "video/mp4" }), thumbnail: new Blob([new Uint8Array(3).fill(8)], { type: "image/png" }), title: "Private lesson" };
   const remote = { uploadID, draftRevision: 207, title: inputs.title, revision: 0, blocked: false, operation: null, files: Object.fromEntries(["video", "thumbnail"].map(k => [k, { byteLength: inputs[k].size, offset: 0, stored: false, created: false, parts: [] }])) };
-  const effects = [], prepares = [], requests = [];
+  const effects = [], prepares = [], requests = [], executionBodies = [];
   const api = {
     async request(path, opts = {}) {
       requests.push([path, opts.method || "GET"]);
@@ -25,6 +25,11 @@ function setup({ lostPrepare = false, lostExecute = false, uncertain = false, lo
     },
     async executeStagedOperation(path, fence, body, range) {
       const op = remote.operation; assert.ok(op); assert.equal(fence, op.token.fence); assert.ok(path.endsWith(op.token.id));
+      executionBodies.push(body);
+      if (temporary503Failures > 0) {
+        temporary503Failures--;
+        throw Object.assign(Error("temporary provider outage"), { status: 503 });
+      }
       effects.push(op.token.id);
       if (uncertain) { remote.operation = null; remote.blocked = true; throw Error("uncertain effect"); }
       const { intent } = op, file = remote.files[intent.kind];
@@ -41,7 +46,7 @@ function setup({ lostPrepare = false, lostExecute = false, uncertain = false, lo
     },
   };
   const make = (changes = {}) => new StagedUpload({ api, storage, courseID, actorID: "author", revision: 207, metadata, ...changes });
-  return { storage, stored, inputs, remote, effects, prepares, requests, make, api };
+  return { storage, stored, inputs, remote, effects, prepares, requests, executionBodies, make, api };
 }
 test("stages sequential bounded chunks with exact ranges without touching legacy links", async () => {
   const s = setup(), before = structuredClone(metadata), result = await s.make().run(s.inputs);
@@ -61,6 +66,22 @@ test("lost prepare ack reopens the exact operation without preparing a replaceme
 test("lost execution ack uses successful readback; no second effect", async () => {
   const s = setup({ lostExecute: true }); await assert.rejects(s.make().run(s.inputs), /lost execute/);
   await s.make().run(s.inputs); assert.equal(s.effects.length, 7); assert.equal(new Set(s.effects).size, 7);
+});
+test("two consecutive 503s reconcile the exact prepared permit before continuing with the retained File", async () => {
+  const s = setup({ temporary503Failures: 2 });
+  assert.equal((await s.make().run(s.inputs)).state, "staged");
+  assert.equal(s.effects.length, 7); // The two 503 requests were not issued effects.
+  assert.equal(s.prepares.length, 7); // No replacement prepared permit.
+  assert.equal(s.executionBodies[0], s.executionBodies[1]);
+  assert.equal(s.executionBodies[1], s.executionBodies[2]);
+});
+test("third consecutive 503 exhausts automatic recovery and leaves the same permit paused", async () => {
+  const s = setup({ temporary503Failures: 3 });
+  await assert.rejects(s.make().run(s.inputs), /temporary provider outage/);
+  assert.equal(s.effects.length, 0);
+  assert.equal(s.prepares.length, 1);
+  assert.equal(s.executionBodies.length, 3);
+  assert.equal(JSON.parse([...s.stored.values()][0]).state, "paused");
 });
 test("uncertain/issued recovery never repeats or replaces an operation", async () => {
   const s = setup({ uncertain: true }); await assert.rejects(s.make().run(s.inputs), /uncertain/);

@@ -1,4 +1,4 @@
-import { StagedUpload, PRIVATE_UPLOADS_ENABLED, paidUploadCourse, FREE_UPLOAD_EXPLANATION } from "./studio-upload.mjs?v=20261217-upload-ux";
+import { StagedUpload, PRIVATE_UPLOADS_ENABLED, paidUploadCourse, FREE_UPLOAD_EXPLANATION } from "./studio-upload.mjs?v=20261219-503-reconcile";
 
 export function createUploadPanel({ api, getContext, root, enabled = PRIVATE_UPLOADS_ENABLED, storage, onStaged = () => {} }) {
   let uploader = null, contextKey = null, staged = null, busy = false, savedRecord = null, checkedEarlier = false;
@@ -104,7 +104,13 @@ export function createUploadPanel({ api, getContext, root, enabled = PRIVATE_UPL
       if (context.chapterID && previous && previous.draftRevision !== context.revision) message("Checking the earlier upload before starting this chapter revision…");
       const record = context.chapterID && previous && previous.draftRevision !== context.revision ? await current.restartForRevision(inputs) : await current.run(inputs);
       if (current === uploader && record) savedRecord = record;
-      if (current === uploader && record?.state === "staged" && record.draftRevision === getContext()?.revision && context.chapterID === getContext()?.chapterID) { staged = stage(record, context, current); await onStaged(record); } }
+      if (current === uploader && record?.state === "staged" && record.draftRevision === getContext()?.revision && context.chapterID === getContext()?.chapterID) {
+        staged = stage(record, context, current);
+        const attached = await onStaged(record);
+        if (current === uploader) message(attached === false
+          ? "Video bytes are saved, but the chapter attachment was not saved. Keep this upload; retry saving the chapter."
+          : "Video bytes are saved and attached to this chapter. Checking video…");
+      } }
     catch (error) { if (current === uploader) message(error.message); }
     finally { if (current === uploader) find("video").value = ""; busy = false; controls(getContext()); }
   }

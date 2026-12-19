@@ -6,6 +6,10 @@ export const CHUNK_BYTES = 8 * 1024 ** 2;
 export const FREE_UPLOAD_EXPLANATION = "Private video uploads are available for paid courses only.";
 const KINDS = ["video", "thumbnail"];
 const PRODUCTS = { "cowboy-kilkenny": "com.gingergm.openingdrill.cowboy.kilkenny", "version-2-kilkenny-gambit": "com.gingergm.openingdrill.version.2.kilkenny.gambit" };
+// A 503 can arrive before the Worker issues a prepared permit. Re-read the
+// ledger, but re-use only the identical unexpired prepared permit. Issued,
+// expired, changed, and unreadable outcomes are never replayed by the browser.
+const MAX_AUTOMATIC_503_RECONCILIATIONS = 2;
 export function paidUploadCourse(metadata = {}) {
   const product = Object.hasOwn(PRODUCTS, metadata.slug) && PRODUCTS[metadata.slug];
   return Boolean(product && (Object.hasOwn(metadata, "priceTier")
@@ -32,6 +36,11 @@ export async function fingerprint(file, kind, onPart = () => {}) {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function matchingPart(a, b) {
   return a && b && ["partNumber", "offset", "byteLength", "sha256"].every(key => a[key] === b[key]);
+}
+function sameOperation(a, b) {
+  return a && b && a.token?.id === b.token?.id && a.token?.uploadID === b.token?.uploadID
+    && a.token?.fence === b.token?.fence && a.token?.deadlineAt === b.token?.deadlineAt
+    && a.token.deadlineAt > Date.now() && JSON.stringify(a.intent) === JSON.stringify(b.intent);
 }
 export class StagedUpload {
   constructor({ api, storage, courseID, actorID, revision, metadata, chapterID = null, onProgress = () => {}, onPreparing = () => {} }) {
@@ -93,6 +102,26 @@ export class StagedUpload {
       if (intent.action === "upload_part") requireValue(matchingPart(intent, record.files[intent.kind].parts[intent.partNumber - 1]), "Prepared bytes differ from the selected file.");
       else requireValue(["create_multipart", "complete_multipart"].includes(intent.action), "Unknown prepared operation.");
     }
+  }
+  async reconcileTemporary503(record, path, operation) {
+    for (let attempt = 0; attempt < MAX_AUTOMATIC_503_RECONCILIATIONS; attempt++) {
+      let remote;
+      try { remote = await this.request(path); this.validateRemote(record, remote); }
+      catch { continue; } // The original 503 remains authoritative until a read proves state.
+      record.progress = this.progress(remote);
+      if (KINDS.every(kind => remote.files[kind].stored)) { record.state = "staged"; this.save(record); return "staged"; }
+      if (remote.blocked) {
+        record.state = "blocked"; this.save(record);
+        throw new Error("Upload progress was checked. The last operation is uncertain or expired and will not be repeated.");
+      }
+      if (!remote.operation || sameOperation(operation, remote.operation)) {
+        record.state = "uploading"; this.save(record); return "continue";
+      }
+      record.state = "paused"; this.save(record);
+      throw new Error("Upload progress was checked, but the prepared operation changed. It will not be repeated.");
+    }
+    record.state = "paused"; this.save(record);
+    throw new Error("Upload service is temporarily unavailable. Saved progress was retained; the last operation was not repeated.");
   }
   // Restart is an explicit new reservation, never a rebase or a retry of old effects.
   // Keep every old slot intact, including records in other tabs.
@@ -166,7 +195,7 @@ export class StagedUpload {
     requireValue(!this.busy, "An upload is already running in this tab.");
     requireValue(this.chapterID || paidUploadCourse(this.metadata), FREE_UPLOAD_EXPLANATION);
     this.busy = true; this.paused = false;
-    let record;
+    let record, automatic503Recoveries = 0;
     try {
       const files = { video: await fingerprint(video, "video", (done, total) => this.onPreparing(done, total)), thumbnail: await fingerprint(thumbnail, "thumbnail") };
       requireValue(!this.paused, "Upload paused before any new operation.");
@@ -214,8 +243,20 @@ export class StagedUpload {
         const { token, intent } = operation;
         const body = intent.action === "upload_part" ? { video, thumbnail }[intent.kind].slice(intent.offset, intent.offset + intent.byteLength) : undefined;
         if (body) requireValue(await hashBytes(body) === intent.sha256, "Selected bytes changed; this operation was not executed.");
-        await this.api.executeStagedOperation(`${path}/${encodeURIComponent(token.id)}`, token.fence, body,
-          body ? `bytes ${intent.offset}-${intent.offset + intent.byteLength - 1}/${files[intent.kind].byteLength}` : undefined);
+        try {
+          await this.api.executeStagedOperation(`${path}/${encodeURIComponent(token.id)}`, token.fence, body,
+            body ? `bytes ${intent.offset}-${intent.offset + intent.byteLength - 1}/${files[intent.kind].byteLength}` : undefined);
+          // A later chunk uses a distinct durable permit and can independently
+          // reconcile a temporary outage.
+          automatic503Recoveries = 0;
+        } catch (error) {
+          if (error?.status === 503 && automatic503Recoveries++ < MAX_AUTOMATIC_503_RECONCILIATIONS) {
+            const outcome = await this.reconcileTemporary503(record, path, operation);
+            if (outcome === "staged") return record;
+            continue;
+          }
+          throw error;
+        }
       }
       throw new Error("Upload operation limit reached. Progress is retained.");
     } catch (error) {

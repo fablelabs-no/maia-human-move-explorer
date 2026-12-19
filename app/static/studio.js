@@ -7,7 +7,7 @@ import { createExtractionPanel } from "./studio-extraction.mjs?v=20260926-writin
 // Keep the recovery-control module revisioned independently. Studio is often
 // kept open through a failed upload; a normal reload must not retain the
 // pre-control module from its HTTP cache.
-import { createUploadPanel } from "./studio-upload-panel.mjs?v=20261217-upload-ux";
+import { createUploadPanel } from "./studio-upload-panel.mjs?v=20261219-503-reconcile";
 import { StudioAPI, analysisAPI, importedCoursePayload } from "./studio-api.mjs?v=20261103-course-review";
 
 import { EngineAnalysisController, engineEvaluationText, whiteEvaluationPercent } from "./studio-engine.mjs?v=20260902-progressive-engine";
@@ -61,14 +61,16 @@ const uploadPanel = createUploadPanel({ api, root: $("staged-upload-panel"), get
   chapterTitle: state.document.chapterSources?.find(chapter => chapter.id === state.document.activeChapterID)?.title || "Chapter video",
   hasVideo: Boolean(state.document.chapterSources?.find(chapter => chapter.id === state.document.activeChapterID)?.video),
 } : null, onStaged: async record => {
-  if (!record.chapterID || state.courseID !== record.courseID) return;
+  if (!record.chapterID || state.courseID !== record.courseID) return false;
   const next = syncActiveChapter(state.document);
   const chapter = next.chapterSources?.find(item => item.id === record.chapterID);
-  if (!chapter) return;
-  if (chapter.videoUploadID === record.uploadID) return startChapterVideoValidation(record.chapterID);
+  if (!chapter) return false;
+  if (chapter.videoUploadID === record.uploadID) { void startChapterVideoValidation(record.chapterID); return true; }
   chapter.videoUploadID = record.uploadID; delete chapter.video;
   commit(next);
-  if (await saveDraft({quiet:true})) await startChapterVideoValidation(record.chapterID);
+  if (!await saveDraft({quiet:true})) return false;
+  void startChapterVideoValidation(record.chapterID);
+  return true;
 } });
 const pieceAssets = {K:"white-king",Q:"white-queen",R:"white-rook",B:"white-bishop",N:"white-knight",P:"white-pawn",k:"black-king",q:"black-queen",r:"black-rook",b:"black-bishop",n:"black-knight",p:"black-pawn"};
 const pieceNames = {K:"white king",Q:"white queen",R:"white rook",B:"white bishop",N:"white knight",P:"white pawn",k:"black king",q:"black queen",r:"black rook",b:"black bishop",n:"black knight",p:"black pawn"};
